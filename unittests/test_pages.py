@@ -69,6 +69,14 @@ def test_agent_name_is_html_escaped(client):
     assert "Foo<bar>" not in response.text
 
 
+def test_llms_page_exposes_max_tokens_field(client):
+    response = client.get("/llms")
+    assert response.status_code == 200
+    assert 'id="max-tokens"' in response.text
+    assert "Max Tokens" in response.text
+    assert "max_tokens: parseInt(document.getElementById('max-tokens').value)" in response.text
+
+
 def test_unknown_route_returns_404(client):
     response = client.get("/this-route-does-not-exist")
     assert response.status_code == 404
