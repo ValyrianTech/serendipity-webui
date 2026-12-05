@@ -482,7 +482,7 @@
 
 {% block scripts %}
 <script type="module">
-    import { getConversation, getAgent, getModels, addMessage, getSettings, saveSettings, uploadFile, stageFile, removeStagedFile, createStreamingConnection, archiveConversation, deleteConversation, summarizeConversation, generateMemory, updateKnowledgeBase, moveToFolder, getFolders, editConversation, getAvailableVoices, getTTSUrl, transcribeAudio, getTodo, getWishlist, getVariables, getWorkspace, stopGeneration, getSkills, getBaseUrl, getUrlScheme } from '/static/js/api.js';
+    import { getConversation, getAgent, getModels, addMessage, getSettings, saveSettings, uploadFile, stageFile, removeStagedFile, createStreamingConnection, archiveConversation, deleteConversation, summarizeConversation, generateMemory, updateKnowledgeBase, moveToFolder, getFolders, editConversation, getAvailableVoices, getTTSUrl, transcribeAudio, getTodo, getWishlist, getVariables, getWorkspace, stopGeneration, getSkills, getBaseUrl, getUrlScheme, editAgent, requireWif } from '/static/js/api.js';
     import { escapeHtml, sanitizeHtml } from '/static/js/sanitize.js';
     import { signData } from '/static/js/bitcoin.js';
     
@@ -2695,13 +2695,61 @@
     
     function loadSystemMessage() {
         const textarea = document.getElementById('system-message-edit');
-        if (agentData?.agent?.system_message) {
-            textarea.value = agentData.agent.system_message;
-        }
+        if (!textarea) return;
+        textarea.value = agentData?.agent?.system_message || '';
     }
     
     window.saveSystemMessage = async function() {
-        showToast('System message editing requires EditAgent API - save via Edit Agent page', 'info');
+        const wif = requireWif();
+        if (!wif) return;
+
+        if (!agentData?.agent) {
+            showToast('Agent data not loaded yet', 'error');
+            return;
+        }
+
+        const textarea = document.getElementById('system-message-edit');
+        const newSystemMessage = textarea ? textarea.value : '';
+
+        const agent = agentData.agent;
+        const data = {
+            agent: agentName,
+            system_message: newSystemMessage,
+            description: agent.description || '',
+            user_name: agent.user_name || '',
+            profile_picture: agent.profile_picture || '',
+            model_name: agent.model_name || '',
+            temperature: agent.temperature !== undefined ? agent.temperature : 0.7,
+            memory: agent.memory !== undefined ? agent.memory : 0,
+            thinking_level: agent.thinking_level || 'medium',
+            bootup_message: agent.bootup_message || '',
+            serendipity: !!agent.SERENDIPITY,
+            public: !!agent.public,
+            available: !!agent.available,
+            tools: agent.tools || [],
+            auto_allow_tools: agent.auto_allow_tools || [],
+            default_tools: agent.default_tools || [],
+            participants: agent.participants || [],
+            order_of_speakers: agent.order_of_speakers || [],
+            voices: agent.voices || [],
+            toolsets: agent.toolsets || [],
+            roles: agent.roles || [],
+            default_roles: agent.default_roles || [],
+            skills: agent.skills || [],
+            default_skills: agent.default_skills || [],
+            avatar_enabled: !!agent.avatar_enabled,
+            avatar_url: agent.avatar_url || 'http://localhost:8000',
+            avatar_model: agent.avatar_model || null
+        };
+
+        try {
+            await editAgent(wif, data);
+            // Keep the in-memory agent data in sync so navigation/refresh reflects the save.
+            agentData.agent.system_message = newSystemMessage;
+            showToast('System message saved', 'success');
+        } catch (e) {
+            showToast('Failed to save system message: ' + e.message, 'error');
+        }
     };
     
     window.loadTodoList = async function() {
