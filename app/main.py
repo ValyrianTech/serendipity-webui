@@ -176,14 +176,48 @@ class SecurityHeadersMiddleware:
     """
 
     def __init__(self, app: ASGIApp) -> None:
+        """Store the wrapped ASGI application.
+
+        Saves the fully-built ASGI application so that :meth:`__call__` can
+        dispatch incoming requests to it after attaching the baseline security
+        headers to HTTP responses.
+
+        :param app: The inner ASGI application to wrap.
+        :type app: ASGIApp
+        """
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Dispatch an ASGI call, attaching security headers to HTTP responses.
+
+        Non-HTTP scopes (lifespan, websocket) are forwarded to the wrapped
+        application unchanged. For HTTP scopes, ``send`` is replaced with a
+        wrapper that attaches the baseline security headers to
+        ``http.response.start`` messages before they are forwarded.
+
+        :param scope: The ASGI connection scope for the incoming request.
+        :type scope: Scope
+        :param receive: The ASGI receive callable delivering incoming messages.
+        :type receive: Receive
+        :param send: The ASGI send callable used to emit response messages.
+        :type send: Send
+        :rtype: None
+        """
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
         async def send_with_headers(message: Message) -> None:
+            """Apply baseline security headers then forward the ``send`` message.
+
+            Wraps the outer ASGI ``send`` callable: when the message is an
+            ``http.response.start`` message it attaches any missing baseline
+            security headers before forwarding it to the wrapped ``send``.
+
+            :param message: The ASGI response message to forward.
+            :type message: Message
+            :rtype: None
+            """
             if message["type"] == "http.response.start":
                 _apply_security_headers(MutableHeaders(scope=message))
             await send(message)
@@ -200,6 +234,15 @@ class SecurityHeadersApp(FastAPI):
     """
 
     def build_middleware_stack(self) -> ASGIApp:
+        """Build the default middleware stack wrapped in ``SecurityHeadersMiddleware``.
+
+        Wraps Starlette's default middleware stack in
+        :class:`SecurityHeadersMiddleware` so that every response — including the
+        500 responses produced by ``ServerErrorMiddleware`` for unhandled
+        exceptions — carries the baseline security headers.
+
+        :rtype: ASGIApp
+        """
         return SecurityHeadersMiddleware(super().build_middleware_stack())
 
 
