@@ -15,6 +15,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -154,10 +156,56 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="Serendipity Web UI", lifespan=lifespan)
+def _apply_security_headers(headers: MutableHeaders) -> None:
+    """Attach any missing baseline security headers to ``headers``.
+
+    Uses :meth:`MutableHeaders.setdefault`, so headers already present (matched
+    case-insensitively on the header name) are left untouched.
+    """
+    for name, value in SECURITY_HEADERS.items():
+        headers.setdefault(name, value)
 
 
-@app.middleware("http")
+class SecurityHeadersMiddleware:
+    """Pure-ASGI middleware attaching baseline security headers to responses.
+
+    Wraps the fully-built ASGI application so that it sits *outside* Starlette's
+    ``ServerErrorMiddleware``, allowing it to also augment the 500 responses that
+    ``ServerErrorMiddleware`` produces for unhandled exceptions. Non-HTTP scopes
+    (lifespan, websocket) are passed through untouched.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                _apply_security_headers(MutableHeaders(scope=message))
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+class SecurityHeadersApp(FastAPI):
+    """FastAPI application applying baseline security headers to every response.
+
+    The headers are applied by :class:`SecurityHeadersMiddleware` wrapped around
+    the entire middleware stack, so unhandled 500 error responses (produced by
+    Starlette's ``ServerErrorMiddleware``) carry the headers as well.
+    """
+
+    def build_middleware_stack(self) -> ASGIApp:
+        return SecurityHeadersMiddleware(super().build_middleware_stack())
+
+
+app = SecurityHeadersApp(title="Serendipity Web UI", lifespan=lifespan)
+
+
 async def security_headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     """Attach baseline HTTP security headers to every response.
 
@@ -166,8 +214,7 @@ async def security_headers(request: Request, call_next: Callable[[Request], Awai
     basis.
     """
     response = await call_next(request)
-    for name, value in SECURITY_HEADERS.items():
-        response.headers.setdefault(name, value)
+    _apply_security_headers(response.headers)
     return response
 
 
