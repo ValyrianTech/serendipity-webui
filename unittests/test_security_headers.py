@@ -17,16 +17,17 @@ EXPECTED_HEADER_NAMES = [
 ]
 
 RESPONSE_PATHS = [
-    "/",
-    "/static/js/api.js",
-    "/this-route-does-not-exist",
-    "/api/tts-server",
+    pytest.param("/", 200, id="home-200"),
+    pytest.param("/static/js/api.js", 200, id="static-asset-200"),
+    pytest.param("/api/tts-server", 200, id="tts-server-200"),
+    pytest.param("/this-route-does-not-exist", 404, id="missing-route-404"),
 ]
 
 
-@pytest.mark.parametrize("path", RESPONSE_PATHS)
-def test_security_headers_present_on_all_responses(client, path):
+@pytest.mark.parametrize("path,expected_status", RESPONSE_PATHS)
+def test_security_headers_present_on_all_responses(client, path, expected_status):
     response = client.get(path)
+    assert response.status_code == expected_status, f"expected {expected_status} on {path}, got {response.status_code}"
     for name in EXPECTED_HEADER_NAMES:
         assert name in response.headers, f"missing {name} on {path}"
 
