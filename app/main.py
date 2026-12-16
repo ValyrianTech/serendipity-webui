@@ -4,7 +4,7 @@ import ipaddress
 import json
 import logging
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit
@@ -38,6 +38,31 @@ DEFAULT_ALLOWED_ORIGINS: frozenset[str] | None = None
 
 WEBUI_HOST = os.environ.get("SERENDIPITY_WEBUI_HOST", "127.0.0.1")
 WEBUI_PORT = int(os.environ.get("SERENDIPITY_WEBUI_PORT", "8080"))
+
+# Baseline HTTP security headers attached to every response by the
+# ``security_headers`` middleware. The ``'unsafe-inline'`` in ``script-src``
+# (and ``style-src``) is a deliberate transitional compromise: templates still
+# rely on inline event handlers (``onclick``/``onchange``/``oninput``) and
+# inline ``<script type="module">`` blocks, so dropping it would break the UI.
+# The policy still blocks remote script loads, ``eval``, plugins
+# (``object-src 'none'``), and framing (``frame-ancestors 'none'``).
+SECURITY_HEADERS: dict[str, str] = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob: http: https:; "
+        "font-src 'self' data:; "
+        "connect-src 'self' http: https: ws: wss:; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'"
+    ),
+}
 
 
 def _is_wildcard_host(host: str) -> bool:
@@ -130,6 +155,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="Serendipity Web UI", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    """Attach baseline HTTP security headers to every response.
+
+    Headers already set by the route handler are left untouched (``setdefault``),
+    so a route may still override any of the baseline values on a per-response
+    basis.
+    """
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    return response
+
+
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "app" / "templates")
 
