@@ -1,14 +1,12 @@
 """Vulture whitelist for app/main.py.
 
 These names are reported as unused by vulture but are actually live:
-they are FastAPI route handlers registered via ``@app.get(...)`` decorators,
-or the ``security_headers`` middleware registered via ``@app.middleware("http")``,
-and exercised by the test suite in ``unittests/``. Each bare-name expression
+they are FastAPI route handlers registered via ``@app.get(...)`` decorators and
+exercised by the test suite in ``unittests/``. Each bare-name expression
 statement below marks the name as used so vulture does not report it.
 """
 
 home  # type: ignore[name-defined]
-security_headers  # type: ignore[name-defined]
 agent_home  # type: ignore[name-defined]
 conversations  # type: ignore[name-defined]
 conversation  # type: ignore[name-defined]

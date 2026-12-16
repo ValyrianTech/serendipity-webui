@@ -109,7 +109,7 @@ The UI derives the scheme of every backend request (HTTP API and WebSocket) from
 
 ### HTTP security headers
 
-Every response from the app — HTML pages, static assets, 404 responses, and JSON API responses — carries a set of baseline security headers, attached by a middleware via `response.headers.setdefault(...)` so a route handler that already sets one of these headers keeps its own value. The baseline headers are:
+Every response from the app — HTML pages, static assets, 404 responses, JSON API responses, and unhandled 500 error responses — carries a set of baseline security headers, attached by a middleware via `response.headers.setdefault(...)` so a route handler that already sets one of these headers keeps its own value. The header layer sits outside Starlette's `ServerErrorMiddleware`, so it also applies to the 500 responses that middleware produces for unhandled exceptions. The baseline headers are:
 
 - `X-Content-Type-Options: nosniff`
 - `Referrer-Policy: no-referrer`

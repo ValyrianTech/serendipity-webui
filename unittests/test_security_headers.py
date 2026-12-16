@@ -5,8 +5,9 @@ import asyncio
 import pytest
 from fastapi import Request
 from fastapi.responses import Response
+from fastapi.testclient import TestClient
 
-from app.main import SECURITY_HEADERS, security_headers
+from app.main import SECURITY_HEADERS, SecurityHeadersApp, SecurityHeadersMiddleware, app, security_headers
 
 EXPECTED_HEADER_NAMES = [
     "X-Content-Type-Options",
@@ -73,3 +74,77 @@ def test_middleware_preserves_existing_header():
     assert response.headers["X-Content-Type-Options"] == "nosniff"
     assert response.headers["Referrer-Policy"] == "no-referrer"
     assert response.headers["Content-Security-Policy"] == SECURITY_HEADERS["Content-Security-Policy"]
+
+
+def test_unhandled_exception_500_has_security_headers():
+    fresh_app = SecurityHeadersApp()
+
+    @fresh_app.get("/boom")
+    async def boom():
+        raise RuntimeError("boom")
+
+    with TestClient(fresh_app, raise_server_exceptions=False) as client:
+        response = client.get("/boom")
+        assert response.status_code == 500
+        for name in EXPECTED_HEADER_NAMES:
+            assert name in response.headers, f"missing {name} on unhandled 500"
+
+
+def test_module_app_unhandled_exception_500_has_security_headers():
+    @app.get("/__unhandled_500__")
+    async def boom():
+        raise RuntimeError("boom")
+
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client:
+            response = client.get("/__unhandled_500__")
+            assert response.status_code == 500
+            for name in EXPECTED_HEADER_NAMES:
+                assert name in response.headers, f"missing {name} on unhandled 500"
+    finally:
+        app.router.routes[:] = [
+            route for route in app.router.routes
+            if getattr(route, "path", None) != "/__unhandled_500__"
+        ]
+
+
+def test_wrapper_preserves_existing_header():
+    fresh_app = SecurityHeadersApp()
+
+    @fresh_app.get("/with-header")
+    async def with_header():
+        return Response("ok", headers={"X-Frame-Options": "SAMEORIGIN"})
+
+    with TestClient(fresh_app) as client:
+        response = client.get("/with-header")
+        assert response.headers["X-Frame-Options"] == "SAMEORIGIN"
+        assert response.headers["X-Content-Type-Options"] == "nosniff"
+        assert response.headers["Referrer-Policy"] == "no-referrer"
+        assert response.headers["Content-Security-Policy"] == SECURITY_HEADERS["Content-Security-Policy"]
+
+
+def test_middleware_wrapper_passes_non_http_scope_through():
+    seen = {}
+
+    async def inner_app(scope, receive, send):
+        seen["scope"] = scope
+        await send({"type": "lifespan.startup.complete"})
+
+    middleware = SecurityHeadersMiddleware(inner_app)
+    scope = {"type": "lifespan", "state": {}}
+
+    async def run():
+        sent = []
+
+        async def receive():
+            return {"type": "lifespan.startup"}
+
+        async def send(message):
+            sent.append(message)
+
+        await middleware(scope, receive, send)
+        return sent
+
+    sent = asyncio.run(run())
+    assert seen["scope"] == scope
+    assert sent == [{"type": "lifespan.startup.complete"}]
