@@ -4,7 +4,7 @@ import ipaddress
 import json
 import logging
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse, urlsplit
@@ -15,6 +15,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -38,6 +40,31 @@ DEFAULT_ALLOWED_ORIGINS: frozenset[str] | None = None
 
 WEBUI_HOST = os.environ.get("SERENDIPITY_WEBUI_HOST", "127.0.0.1")
 WEBUI_PORT = int(os.environ.get("SERENDIPITY_WEBUI_PORT", "8080"))
+
+# Baseline HTTP security headers attached to every response by the
+# ``security_headers`` middleware. The ``'unsafe-inline'`` in ``script-src``
+# (and ``style-src``) is a deliberate transitional compromise: templates still
+# rely on inline event handlers (``onclick``/``onchange``/``oninput``) and
+# inline ``<script type="module">`` blocks, so dropping it would break the UI.
+# The policy still blocks remote script loads, ``eval``, plugins
+# (``object-src 'none'``), and framing (``frame-ancestors 'none'``).
+SECURITY_HEADERS: dict[str, str] = {
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob: http: https:; "
+        "font-src 'self' data:; "
+        "connect-src 'self' http: https: ws: wss:; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'"
+    ),
+}
 
 
 def _is_wildcard_host(host: str) -> bool:
@@ -129,7 +156,111 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-app = FastAPI(title="Serendipity Web UI", lifespan=lifespan)
+def _apply_security_headers(headers: MutableHeaders) -> None:
+    """Attach any missing baseline security headers to ``headers``.
+
+    Uses :meth:`MutableHeaders.setdefault`, so headers already present (matched
+    case-insensitively on the header name) are left untouched.
+    """
+    for name, value in SECURITY_HEADERS.items():
+        headers.setdefault(name, value)
+
+
+class SecurityHeadersMiddleware:
+    """Pure-ASGI middleware attaching baseline security headers to responses.
+
+    Wraps the fully-built ASGI application so that it sits *outside* Starlette's
+    ``ServerErrorMiddleware``, allowing it to also augment the 500 responses that
+    ``ServerErrorMiddleware`` produces for unhandled exceptions. Non-HTTP scopes
+    (lifespan, websocket) are passed through untouched.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        """Store the wrapped ASGI application.
+
+        Saves the fully-built ASGI application so that :meth:`__call__` can
+        dispatch incoming requests to it after attaching the baseline security
+        headers to HTTP responses.
+
+        :param app: The inner ASGI application to wrap.
+        :type app: ASGIApp
+        """
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Dispatch an ASGI call, attaching security headers to HTTP responses.
+
+        Non-HTTP scopes (lifespan, websocket) are forwarded to the wrapped
+        application unchanged. For HTTP scopes, ``send`` is replaced with a
+        wrapper that attaches the baseline security headers to
+        ``http.response.start`` messages before they are forwarded.
+
+        :param scope: The ASGI connection scope for the incoming request.
+        :type scope: Scope
+        :param receive: The ASGI receive callable delivering incoming messages.
+        :type receive: Receive
+        :param send: The ASGI send callable used to emit response messages.
+        :type send: Send
+        :rtype: None
+        """
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            """Apply baseline security headers then forward the ``send`` message.
+
+            Wraps the outer ASGI ``send`` callable: when the message is an
+            ``http.response.start`` message it attaches any missing baseline
+            security headers before forwarding it to the wrapped ``send``.
+
+            :param message: The ASGI response message to forward.
+            :type message: Message
+            :rtype: None
+            """
+            if message["type"] == "http.response.start":
+                _apply_security_headers(MutableHeaders(scope=message))
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+class SecurityHeadersApp(FastAPI):
+    """FastAPI application applying baseline security headers to every response.
+
+    The headers are applied by :class:`SecurityHeadersMiddleware` wrapped around
+    the entire middleware stack, so unhandled 500 error responses (produced by
+    Starlette's ``ServerErrorMiddleware``) carry the headers as well.
+    """
+
+    def build_middleware_stack(self) -> ASGIApp:
+        """Build the default middleware stack wrapped in ``SecurityHeadersMiddleware``.
+
+        Wraps Starlette's default middleware stack in
+        :class:`SecurityHeadersMiddleware` so that every response — including the
+        500 responses produced by ``ServerErrorMiddleware`` for unhandled
+        exceptions — carries the baseline security headers.
+
+        :rtype: ASGIApp
+        """
+        return SecurityHeadersMiddleware(super().build_middleware_stack())
+
+
+app = SecurityHeadersApp(title="Serendipity Web UI", lifespan=lifespan)
+
+
+async def security_headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    """Attach baseline HTTP security headers to every response.
+
+    Headers already set by the route handler are left untouched (``setdefault``),
+    so a route may still override any of the baseline values on a per-response
+    basis.
+    """
+    response = await call_next(request)
+    _apply_security_headers(response.headers)
+    return response
+
+
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "app" / "templates")
 

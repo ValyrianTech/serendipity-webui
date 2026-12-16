@@ -107,6 +107,23 @@ cp .env.example .env
 
 The UI derives the scheme of every backend request (HTTP API and WebSocket) from the current page protocol. When the Web UI is served over HTTPS, the frontend talks to the backend over `https://`/`wss://` as well; if the backend API port is not also reachable over TLS, the browser will refuse the connection (mixed-content / WebSocket upgrade failures). When running the Web UI behind HTTPS, make sure the Serendipity backend API and WebSocket ports are served over TLS too.
 
+### HTTP security headers
+
+Every response from the app — HTML pages, static assets, 404 responses, JSON API responses, and unhandled 500 error responses — carries a set of baseline security headers, attached by a middleware via `response.headers.setdefault(...)` so a route handler that already sets one of these headers keeps its own value. The header layer sits outside Starlette's `ServerErrorMiddleware`, so it also applies to the 500 responses that middleware produces for unhandled exceptions. The baseline headers are:
+
+- `X-Content-Type-Options: nosniff`
+- `Referrer-Policy: no-referrer`
+- `X-Frame-Options: DENY`
+- `Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; font-src 'self' data:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`
+
+The `'unsafe-inline'` in `script-src`/`style-src` is a deliberate transitional compromise: templates still use inline event handlers (`onclick`/`onchange`/`oninput`/`onsubmit`) and inline `<script type="module">` blocks, so dropping it would break the UI. The CSP is a hardened baseline and **defence-in-depth only — it must not be read as "XSS is contained"**.
+
+**What the CSP guarantees.** It blocks remote (third-party) script loads, `eval` (there is no `unsafe-eval`), plugins (`object-src 'none'`), and framing (`frame-ancestors 'none'`), and it restricts `default-src`, `base-uri`, and `form-action` to `'self'`.
+
+**What it does not guarantee.** Because `script-src` keeps `'unsafe-inline'` and `connect-src` permits arbitrary `http:`/`https:`/`ws:`/`wss:` hosts (the UI must talk to a user-configured backend on an arbitrary host/port), an injected inline script or inline event handler can still execute, and data can still be exfiltrated to arbitrary hosts. HTML sanitization — DOMPurify via `sanitizeHtml`, plus `escapeHtml` and Jinja's `tojson` filter — remains the primary XSS control; the CSP header only hardens the baseline.
+
+**Follow-up to make the CSP a real XSS containment control.** (1) Migrate the 172 inline `on*=` event handlers in `app/templates/` (143 `onclick`, 22 `onchange`, 6 `oninput`, 1 `onsubmit`) to `addEventListener` / `data-*` delegation, following the existing `data-thinking-toggle` + `bindThinkingToggles()` precedent in `app/templates/conversation.html` (the same pattern already used to move the thinking-block collapse/expand toggle off inline `onclick`, since `sanitizeHtml`/DOMPurify strips inline handlers). (2) Then drop `'unsafe-inline'` from `script-src` and/or move to per-request nonces (the inline `<script type="module">` blocks in `base.html` also need nonces/hashes). As the originating security-headers issue recommended, roll the strict policy out starting in `Content-Security-Policy-Report-Only` mode to inventory violations before enforcing.
+
 ### TTS proxy security
 
 The `/api/tts-proxy` endpoint does not accept a server URL from the client. The `server` query parameter is an **opaque selector key** resolved against the server-side `SERENDIPITY_TTS_SERVERS` configuration, and the outbound request URL is built solely from that configuration. Because no request-supplied value is ever used to build the fetch target, the endpoint cannot be driven to fetch an attacker-chosen address — the SSRF class is eliminated by design rather than by validation.
@@ -174,6 +191,7 @@ serendipity-webui/
 │   ├── test_template_js_interpolation.py # JS interpolation (tojson) security tests
 │   ├── test_tts_proxy.py    # /api/tts-proxy endpoint tests
 │   ├── test_xss_sanitization.py # XSS sanitization tests
+│   ├── test_security_headers.py # HTTP security headers middleware tests
 │   ├── test_session_wif.py  # Session WIF unlock tests (QuickJS)
 │   ├── test_wif_busy_state.py # withWifBusy() busy-state UI helper tests
 │   ├── test_wif_encryption.py # WIF at-rest encryption tests (SCv2/SCv3/legacy, KAT, tamper)
