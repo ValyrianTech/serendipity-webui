@@ -116,7 +116,13 @@ Every response from the app — HTML pages, static assets, 404 responses, JSON A
 - `X-Frame-Options: DENY`
 - `Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; font-src 'self' data:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`
 
-The `'unsafe-inline'` in `script-src`/`style-src` is a deliberate transitional compromise: templates still use inline event handlers (`onclick`/`onchange`/`oninput`) and inline `<script type="module">` blocks, so dropping it would break the UI. The policy still blocks remote script loads, `eval`, plugins (`object-src 'none'`), and framing (`frame-ancestors 'none'`).
+The `'unsafe-inline'` in `script-src`/`style-src` is a deliberate transitional compromise: templates still use inline event handlers (`onclick`/`onchange`/`oninput`/`onsubmit`) and inline `<script type="module">` blocks, so dropping it would break the UI. The CSP is a hardened baseline and **defence-in-depth only — it must not be read as "XSS is contained"**.
+
+**What the CSP guarantees.** It blocks remote (third-party) script loads, `eval` (there is no `unsafe-eval`), plugins (`object-src 'none'`), and framing (`frame-ancestors 'none'`), and it restricts `default-src`, `base-uri`, and `form-action` to `'self'`.
+
+**What it does not guarantee.** Because `script-src` keeps `'unsafe-inline'` and `connect-src` permits arbitrary `http:`/`https:`/`ws:`/`wss:` hosts (the UI must talk to a user-configured backend on an arbitrary host/port), an injected inline script or inline event handler can still execute, and data can still be exfiltrated to arbitrary hosts. HTML sanitization — DOMPurify via `sanitizeHtml`, plus `escapeHtml` and Jinja's `tojson` filter — remains the primary XSS control; the CSP header only hardens the baseline.
+
+**Follow-up to make the CSP a real XSS containment control.** (1) Migrate the 172 inline `on*=` event handlers in `app/templates/` (143 `onclick`, 22 `onchange`, 6 `oninput`, 1 `onsubmit`) to `addEventListener` / `data-*` delegation, following the existing `data-thinking-toggle` + `bindThinkingToggles()` precedent in `app/templates/conversation.html` (the same pattern already used to move the thinking-block collapse/expand toggle off inline `onclick`, since `sanitizeHtml`/DOMPurify strips inline handlers). (2) Then drop `'unsafe-inline'` from `script-src` and/or move to per-request nonces (the inline `<script type="module">` blocks in `base.html` also need nonces/hashes). As the originating security-headers issue recommended, roll the strict policy out starting in `Content-Security-Policy-Report-Only` mode to inventory violations before enforcing.
 
 ### TTS proxy security
 
