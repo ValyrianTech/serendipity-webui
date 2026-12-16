@@ -107,6 +107,17 @@ cp .env.example .env
 
 The UI derives the scheme of every backend request (HTTP API and WebSocket) from the current page protocol. When the Web UI is served over HTTPS, the frontend talks to the backend over `https://`/`wss://` as well; if the backend API port is not also reachable over TLS, the browser will refuse the connection (mixed-content / WebSocket upgrade failures). When running the Web UI behind HTTPS, make sure the Serendipity backend API and WebSocket ports are served over TLS too.
 
+### HTTP security headers
+
+Every response from the app — HTML pages, static assets, 404 responses, and JSON API responses — carries a set of baseline security headers, attached by a middleware via `response.headers.setdefault(...)` so a route handler that already sets one of these headers keeps its own value. The baseline headers are:
+
+- `X-Content-Type-Options: nosniff`
+- `Referrer-Policy: no-referrer`
+- `X-Frame-Options: DENY`
+- `Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; font-src 'self' data:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`
+
+The `'unsafe-inline'` in `script-src`/`style-src` is a deliberate transitional compromise: templates still use inline event handlers (`onclick`/`onchange`/`oninput`) and inline `<script type="module">` blocks, so dropping it would break the UI. The policy still blocks remote script loads, `eval`, plugins (`object-src 'none'`), and framing (`frame-ancestors 'none'`).
+
 ### TTS proxy security
 
 The `/api/tts-proxy` endpoint does not accept a server URL from the client. The `server` query parameter is an **opaque selector key** resolved against the server-side `SERENDIPITY_TTS_SERVERS` configuration, and the outbound request URL is built solely from that configuration. Because no request-supplied value is ever used to build the fetch target, the endpoint cannot be driven to fetch an attacker-chosen address — the SSRF class is eliminated by design rather than by validation.
@@ -174,6 +185,7 @@ serendipity-webui/
 │   ├── test_template_js_interpolation.py # JS interpolation (tojson) security tests
 │   ├── test_tts_proxy.py    # /api/tts-proxy endpoint tests
 │   ├── test_xss_sanitization.py # XSS sanitization tests
+│   ├── test_security_headers.py # HTTP security headers middleware tests
 │   ├── test_session_wif.py  # Session WIF unlock tests (QuickJS)
 │   ├── test_wif_busy_state.py # withWifBusy() busy-state UI helper tests
 │   ├── test_wif_encryption.py # WIF at-rest encryption tests (SCv2/SCv3/legacy, KAT, tamper)
