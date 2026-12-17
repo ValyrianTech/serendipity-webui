@@ -114,7 +114,7 @@ Every response from the app — HTML pages, static assets, 404 responses, JSON A
 - `X-Content-Type-Options: nosniff`
 - `Referrer-Policy: no-referrer`
 - `X-Frame-Options: DENY`
-- `Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; font-src 'self' data:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`
+- `Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`
 
 The `'unsafe-inline'` in `script-src`/`style-src` is a deliberate transitional compromise: templates still use inline event handlers (`onclick`/`onchange`/`oninput`/`onsubmit`) and inline `<script type="module">` blocks, so dropping it would break the UI. The CSP is a hardened baseline and **defence-in-depth only — it must not be read as "XSS is contained"**.
 

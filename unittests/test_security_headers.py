@@ -54,6 +54,25 @@ def test_csp_contains_required_directives(client):
     assert "base-uri 'self'" in csp
 
 
+def test_csp_allows_blob_media_for_tts_playback(client):
+    """TTS playback assigns a ``URL.createObjectURL`` blob to ``new Audio(...)``.
+
+    Without an explicit ``media-src`` the ``default-src 'self'`` fallback blocks
+    the blob URL and playback fails with "The media resource indicated by the
+    src attribute ... was not suitable".
+    """
+    response = client.get("/")
+    csp = response.headers["Content-Security-Policy"]
+    directives = {
+        part.split(" ", 1)[0]: part.split(" ", 1)[1].split()
+        for part in csp.split("; ")
+        if " " in part
+    }
+    assert "media-src" in directives, "CSP must declare media-src for blob: audio playback"
+    assert "blob:" in directives["media-src"]
+    assert "'self'" in directives["media-src"]
+
+
 def test_middleware_preserves_existing_header():
     async def run():
         async def call_next(request):

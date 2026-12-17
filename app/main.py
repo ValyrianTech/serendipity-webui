@@ -57,6 +57,7 @@ SECURITY_HEADERS: dict[str, str] = {
         "script-src 'self' 'unsafe-inline'; "
         "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: blob: http: https:; "
+        "media-src 'self' blob:; "
         "font-src 'self' data:; "
         "connect-src 'self' http: https: ws: wss:; "
         "object-src 'none'; "
